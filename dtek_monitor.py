@@ -223,10 +223,14 @@ def launch_browser(p, cfg: dict):
     channel = (cfg.get("browser_channel") or "").strip()
     if channel:
         try:
-            return p.chromium.launch(channel=channel, headless=headless)
+            browser = p.chromium.launch(channel=channel, headless=headless)
+            log.info("Браузер: %s %s", channel, browser.version)
+            return browser
         except Exception as e:
             log.warning("Не удалось запустить браузер '%s' (%s), пробую встроенный Chromium", channel, e)
-    return p.chromium.launch(headless=headless)
+    browser = p.chromium.launch(headless=headless)
+    log.info("Браузер: chromium %s", browser.version)
+    return browser
 
 
 def dismiss_popups(page) -> None:
@@ -313,6 +317,11 @@ def fetch_schedule(cfg: dict) -> dict:
             )
         except Exception:
             if page is not None:
+                try:
+                    body = " ".join(page.inner_text("body", timeout=3000).split())[:300]
+                    log.error("Страница при ошибке: %s | заголовок: %r | текст: %r", page.url, page.title(), body)
+                except Exception:
+                    pass
                 try:
                     page.screenshot(path=str(ERROR_SCREENSHOT), full_page=True)
                     log.info("Скриншот ошибки сохранён: %s", ERROR_SCREENSHOT.name)
@@ -507,23 +516,36 @@ def find_changes(old: dict, new: dict) -> list[str]:
 # --------------------------------------------------------------------------- #
 # Основная логика
 # --------------------------------------------------------------------------- #
-def run_check(cfg: dict) -> None:
+def run_check(cfg: dict) -> bool:
+    """Одна проверка. Возвращает False, если что-то требует внимания (для кода выхода --once)."""
     state = load_state() or {}
+    in_ci = bool(os.environ.get("GITHUB_ACTIONS"))
+    if in_ci and not telegram_configured(cfg):
+        log.error("Не заданы секреты TG_BOT_TOKEN и/или TG_CHAT_ID в настройках репозитория")
+        return False
+
     try:
         data = fetch_schedule(cfg)
     except Exception as e:
+        never_ok = not state.get("group")  # ещё ни одной удачной проверки — это настройка
         state["fail_count"] = state.get("fail_count", 0) + 1
         log.error("Ошибка получения графика (%d подряд): %s", state["fail_count"], e)
+        err = html.escape(str(e).strip().splitlines()[0][:300] if str(e).strip() else type(e).__name__)
         limit = int(cfg.get("notify_after_failures") or 0)
-        if limit and state["fail_count"] >= limit and not state.get("fail_notified") and telegram_configured(cfg):
+        text = None
+        if never_ok and not state.get("setup_notified"):
+            text = f"⚠️ Мониторинг не смог получить график с сайта ДТЭК.\nОшибка: {err}"
+            state["setup_notified"] = True
+        elif limit and state["fail_count"] >= limit and not state.get("fail_notified"):
+            text = f"⚠️ Не удаётся получить график с сайта ДТЭК уже {state['fail_count']} раз подряд.\nОшибка: {err}"
+            state["fail_notified"] = True
+        if text and telegram_configured(cfg):
             try:
-                tg_send(cfg, f"⚠️ Не удаётся получить график с сайта ДТЭК уже {state['fail_count']} раз подряд.\n"
-                             f"Последняя ошибка: {html.escape(str(e)[:300])}")
-                state["fail_notified"] = True
+                tg_send(cfg, text)
             except Exception as te:
                 log.error("Не удалось отправить в Telegram: %s", te)
         save_state(state)
-        return
+        return not never_ok
 
     log.info("Очередь %s, дни: %s, обновлено ДТЭК: %s",
              data["group"], {day_label(ts): short_summary(v) for ts, v in data["days"].items()},
@@ -550,12 +572,13 @@ def run_check(cfg: dict) -> None:
             except Exception as e:
                 # состояние не сохраняем, чтобы повторить отправку при следующей проверке
                 log.error("Не удалось отправить в Telegram: %s", e)
-                return
+                return False
     else:
         log.info("Изменений нет")
 
     data.update(fail_count=0, fail_notified=False)
     save_state(data)
+    return True
 
 
 def main() -> None:
@@ -582,8 +605,7 @@ def main() -> None:
                 tg_send(cfg, msg)
         return
     if args.once:
-        run_check(cfg)
-        return
+        sys.exit(0 if run_check(cfg) else 1)
 
     interval = max(1, int(cfg.get("check_interval_minutes") or 10))
     target = (f"{cfg['city']}, {cfg['street']}, {cfg['house']}" if use_address(cfg)

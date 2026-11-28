@@ -43,7 +43,17 @@ jobs:
           mkdir -p state
           xvfb-run -a python dtek_monitor.py --once
 
+      - name: Upload error screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: error-screenshot
+          path: last_error.png
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: Save state
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
