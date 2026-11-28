@@ -1,0 +1,8 @@
+# личные настройки и локальные файлы — не выкладывать
+config.json
+/state.json
+*.tmp
+*.log
+last_error.png
+__pycache__/
+*.bat

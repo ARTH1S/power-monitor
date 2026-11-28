@@ -1,0 +1,57 @@
+name: DTEK monitor
+
+on:
+  schedule:
+    # каждые 10 минут: в :07, :17, :27 ... (не ровно в :00 — тогда меньше опозданий)
+    # если подключите cron-job.org, замените на "7 * * * *" (раз в час как запасной вариант)
+    - cron: "7,17,27,37,47,57 * * * *"
+  workflow_dispatch: # кнопка Run workflow и запуск с cron-job.org
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dtek-monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb)
+
+      - name: Check schedule
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          DTEK_GROUP: "8.1"          # ваша очередь
+          DTEK_BROWSER: chrome       # Google Chrome уже установлен на серверах GitHub
+          DTEK_HEADLESS: "false"     # обычное окно браузера в виртуальном экране xvfb
+          DTEK_STATE: state/ci-state.json
+        run: |
+          mkdir -p state
+          xvfb-run -a python dtek_monitor.py --once
+
+      - name: Save state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f state/ci-state.json
+          git diff --cached --quiet || git commit -m "Обновлено состояние графика"
+          # GitHub отключает расписание в публичных репозиториях после 60 дней без коммитов
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 45 * 86400 )) ]; then
+            git commit --allow-empty -m "keepalive"
+          fi
+          git push origin HEAD:${{ github.ref_name }}
