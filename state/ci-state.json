@@ -3,32 +3,6 @@
   "group": "GPV8.1",
   "group_name": "Черга 8.1",
   "days": {
-    "1795903200": [
-      "yes",
-      "yes",
-      "yes",
-      "yes",
-      "yes",
-      "yes",
-      "yes",
-      "yes",
-      "yes",
-      "no",
-      "no",
-      "no",
-      "no",
-      "first",
-      "yes",
-      "no",
-      "no",
-      "first",
-      "yes",
-      "yes",
-      "yes",
-      "no",
-      "no",
-      "first"
-    ],
     "1795989600": [
       "yes",
       "yes",
@@ -58,6 +32,6 @@
   },
   "outage": null,
   "site_update": "29.11.2026 21:03",
-  "fail_count": 1,
+  "fail_count": 0,
   "fail_notified": false
 }
