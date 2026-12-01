@@ -435,20 +435,74 @@ def short_summary(statuses: list[str]) -> str:
     return ", ".join(parts + maybe) or "без отключений"
 
 
-def format_day(ts: str, statuses: list[str]) -> str:
+KIND_ICON = {"off": "🔴", "on": "🟢", "maybe": "🟡"}
+
+
+def segments(slots: list[str]) -> list[tuple[str, int, int]]:
+    """Подряд идущие получасы одного вида: [(вид, начало, конец), ...]."""
+    res, start = [], 0
+    for i in range(1, len(slots) + 1):
+        if i == len(slots) or slots[i] != slots[start]:
+            res.append((slots[start], start, i))
+            start = i
+    return res
+
+
+def format_day_body(ts: str, statuses: list[str]) -> str:
+    """Весь день по порядку: когда свет есть, когда нет, сколько длится, где мы сейчас."""
     slots = half_slots(statuses)
-    lines = [f"📅 <b>{day_label(ts)}</b>"]
-    off = intervals(slots, "off")
-    maybe = intervals(slots, "maybe")
-    for a, b in off:
-        lines.append(f"🔴 {slot_time(a)}–{slot_time(b)}  ({hours_str(b - a)})")
-    for a, b in maybe:
-        lines.append(f"🟡 {slot_time(a)}–{slot_time(b)}  возможно отключение")
-    if off:
-        lines.append(f"Без света: {hours_str(sum(b - a for a, b in off))}")
-    elif not maybe:
-        lines.append("🟢 Отключений нет")
-    return "\n".join(lines)
+    segs = segments(slots)
+    total = {k: sum(b - a for kind, a, b in segs if kind == k) for k in KIND_ICON}
+    if total["off"] == 0 and total["maybe"] == 0:
+        return "🟢 Отключений нет — свет весь день"
+
+    now = now_kyiv()
+    is_today = ts_to_date(ts).date() == now.date()
+    now_slot = now.hour * 2 + (1 if now.minute >= 30 else 0)
+    lines = []
+    for kind, a, b in segs:
+        maybe = "  возможно" if kind == "maybe" else ""
+        mark = "  ◀ сейчас" if is_today and a <= now_slot < b else ""
+        lines.append(f"{KIND_ICON[kind]} {slot_time(a)}–{slot_time(b)}  {hours_str(b - a)}{maybe}{mark}")
+
+    summary = f"Без света {hours_str(total['off'])} · со светом {hours_str(total['on'])}"
+    if total["maybe"]:
+        summary += f" · возможно {hours_str(total['maybe'])}"
+    return "\n".join(lines) + "\n\n" + summary
+
+
+def format_day(ts: str, statuses: list[str]) -> str:
+    return f"📅 <b>{day_label(ts)}</b>\n{format_day_body(ts, statuses)}"
+
+
+def place_line(data: dict) -> str:
+    return "📍 " + " · ".join(html.escape(x) for x in (data.get("address"), data["group_name"]) if x)
+
+
+def footer_line(data: dict) -> str:
+    upd = f"🕓 ДТЭК обновил: {html.escape(data['site_update'])} · " if data.get("site_update") else ""
+    return f'{upd}<a href="{URL}">сайт</a>'
+
+
+def format_day_message(data: dict, kind: str, ts: str, old_statuses: list[str] | None) -> str:
+    """Одно сообщение — один день: только новый или изменённый график."""
+    label = day_label(ts)
+    label = label[0].lower() + label[1:]
+    title = f"🆕 График на {label}" if kind == "new" else f"✏️ Изменён график на {label}"
+    parts = [f"<b>{title}</b>\n{place_line(data)}", format_day_body(ts, data["days"][ts])]
+    if old_statuses is not None:
+        parts.append(f"<i>Было: {short_summary(old_statuses)}</i>")
+    parts.append(footer_line(data))
+    return "\n\n".join(parts)
+
+
+def format_notes_message(data: dict, notes: list[str]) -> str:
+    parts = [f"⚡ <b>{html.escape(data['group_name'])}</b>", "\n".join(notes)]
+    outage = format_outage(data.get("outage"))
+    if outage:
+        parts.append(outage)
+    parts.append(footer_line(data))
+    return "\n\n".join(parts)
 
 
 def format_outage(outage: dict | None) -> str:
@@ -465,8 +519,8 @@ def format_outage(outage: dict | None) -> str:
 
 
 def format_message(data: dict, title: str, notes: list[str] | None = None) -> str:
-    place = " · ".join(html.escape(x) for x in (data.get("address"), data["group_name"]) if x)
-    parts = [f"⚡ <b>{title}</b>", f"📍 {place}"]
+    """Полный снимок (первый запуск, --show, --test): все опубликованные дни."""
+    parts = [f"⚡ <b>{title}</b>\n{place_line(data)}"]
     if notes:
         parts.append("\n".join(notes))
     outage = format_outage(data.get("outage"))
@@ -477,36 +531,41 @@ def format_message(data: dict, title: str, notes: list[str] | None = None) -> st
         parts.extend(format_day(ts, days[ts]) for ts in sorted(days, key=int))
     else:
         parts.append("Графика на сайте сейчас нет.")
-    footer = []
-    if data.get("site_update"):
-        footer.append(f"🕓 График обновлён ДТЭК: {html.escape(data['site_update'])}")
-    footer.append(f'<a href="{URL}">Открыть сайт</a>')
-    parts.append("\n".join(footer))
+    parts.append(footer_line(data))
     return "\n\n".join(parts)
 
 
 # --------------------------------------------------------------------------- #
 # Сравнение
 # --------------------------------------------------------------------------- #
-def find_changes(old: dict, new: dict) -> list[str]:
+def today_start() -> datetime:
+    return now_kyiv().replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def find_day_changes(old: dict, new: dict) -> list[tuple[str, str, list[str] | None]]:
+    """[('new' | 'changed', ts, старый график или None), ...] — только сегодня и дальше."""
+    start = today_start()
+    old_days, new_days = old.get("days") or {}, new["days"]
+    res = []
+    for ts in sorted(new_days, key=int):
+        if ts_to_date(ts) < start:
+            continue
+        if ts not in old_days:
+            res.append(("new", ts, None))
+        elif old_days[ts] != new_days[ts]:
+            res.append(("changed", ts, old_days[ts]))
+    return res
+
+
+def find_other_changes(old: dict, new: dict) -> list[str]:
     notes: list[str] = []
     if old.get("group") != new["group"]:
         notes.append(f"🔁 Сменилась очередь: {old.get('group_name') or old.get('group')} → {new['group_name']}")
-
-    today_start = now_kyiv().replace(hour=0, minute=0, second=0, microsecond=0)
     old_days, new_days = old.get("days") or {}, new["days"]
-
-    for ts in sorted(new_days, key=int):
-        label = day_label(ts)
-        if ts not in old_days:
-            notes.append(f"🆕 Опубликован график: {label}")
-        elif old_days[ts] != new_days[ts]:
-            notes.append(f"✏️ Изменён график: {label}\n   было: {short_summary(old_days[ts])}")
-
     for ts in sorted(old_days, key=int):
-        if ts not in new_days and ts_to_date(ts) >= today_start:
-            notes.append(f"❌ График на {day_label(ts)} убран с сайта")
-
+        if ts not in new_days and ts_to_date(ts) >= today_start():
+            label = day_label(ts)
+            notes.append(f"❌ График на {label[0].lower() + label[1:]} убран с сайта")
     if (old.get("outage") or None) != (new.get("outage") or None):
         notes.append("⚠️ Появилась информация об отключении по адресу" if new.get("outage")
                      else "✅ Отключение по адресу снято")
@@ -551,24 +610,26 @@ def run_check(cfg: dict) -> bool:
              data["group"], {day_label(ts): short_summary(v) for ts, v in data["days"].items()},
              data["site_update"])
 
-    recovered = state.get("fail_notified")
+    messages: list[str] = []
     if not state.get("days") and not state.get("group"):
-        notes, title = [], "Мониторинг графика запущен"
+        messages.append(format_message(data, "Мониторинг графика запущен"))
     else:
-        notes = find_changes(state, data)
-        title = "График отключений изменился"
+        for kind, ts, old_statuses in find_day_changes(state, data):
+            messages.append(format_day_message(data, kind, ts, old_statuses))
+        notes = find_other_changes(state, data)
+        if notes:
+            messages.append(format_notes_message(data, notes))
+    if state.get("fail_notified") and not messages:
+        messages.append(format_notes_message(data, ["✅ Сайт ДТЭК снова доступен"]))
 
-    should_send = title.startswith("Мониторинг") or bool(notes)
-    if recovered and not notes:
-        notes, title, should_send = ["✅ Сайт снова доступен"], "Текущий график", True
-
-    if should_send:
-        msg = format_message(data, title, notes)
+    if messages:
         if not telegram_configured(cfg):
-            log.warning("Telegram не настроен (config.json) — сообщение только в консоли:\n%s", msg)
+            log.warning("Telegram не настроен (config.json) — сообщения только в консоли:\n%s",
+                        "\n\n— — —\n\n".join(messages))
         else:
             try:
-                tg_send(cfg, msg)
+                for msg in messages:
+                    tg_send(cfg, msg)
             except Exception as e:
                 # состояние не сохраняем, чтобы повторить отправку при следующей проверке
                 log.error("Не удалось отправить в Telegram: %s", e)
