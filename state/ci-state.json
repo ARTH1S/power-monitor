@@ -28,10 +28,36 @@
       "yes",
       "no",
       "no"
+    ],
+    "1796335200": [
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no",
+      "no",
+      "no",
+      "first",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no",
+      "first",
+      "yes",
+      "yes",
+      "yes"
     ]
   },
   "outage": null,
-  "site_update": "03.12.2026 16:57",
+  "site_update": "03.12.2026 22:15",
   "fail_count": 0,
   "fail_notified": false
 }
