@@ -32,6 +32,6 @@
   },
   "outage": null,
   "site_update": "04.12.2026 10:30",
-  "fail_count": 1,
+  "fail_count": 0,
   "fail_notified": false
 }
