@@ -58,6 +58,6 @@
   },
   "outage": null,
   "site_update": "10.12.2026 22:45",
-  "fail_count": 0,
+  "fail_count": 1,
   "fail_notified": false
 }
