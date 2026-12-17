@@ -17,9 +17,9 @@
       "first",
       "yes",
       "yes",
-      "yes",
-      "yes",
-      "yes",
+      "no",
+      "no",
+      "no",
       "no",
       "no",
       "no",
@@ -31,7 +31,7 @@
     ]
   },
   "outage": null,
-  "site_update": "17.12.2026 11:27",
+  "site_update": "17.12.2026 11:44",
   "fail_count": 0,
   "fail_notified": false
 }
