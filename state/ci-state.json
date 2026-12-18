@@ -26,12 +26,12 @@
       "no",
       "no",
       "no",
-      "yes",
-      "yes"
+      "no",
+      "no"
     ]
   },
   "outage": null,
-  "site_update": "18.12.2026 09:55",
-  "fail_count": 1,
+  "site_update": "18.12.2026 11:13",
+  "fail_count": 0,
   "fail_notified": false
 }
