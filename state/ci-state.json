@@ -28,10 +28,36 @@
       "yes",
       "yes",
       "yes"
+    ],
+    "1797804000": [
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no",
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "second",
+      "no",
+      "no"
     ]
   },
   "outage": null,
-  "site_update": "19.12.2026 22:03",
+  "site_update": "20.12.2026 21:24",
   "fail_count": 0,
   "fail_notified": false
 }
