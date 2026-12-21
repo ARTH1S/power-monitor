@@ -28,10 +28,36 @@
       "second",
       "no",
       "no"
+    ],
+    "1797890400": [
+      "no",
+      "first",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "second",
+      "no",
+      "no",
+      "no",
+      "first",
+      "yes"
     ]
   },
   "outage": null,
-  "site_update": "21.12.2026 14:02",
+  "site_update": "21.12.2026 21:10",
   "fail_count": 0,
   "fail_notified": false
 }
