@@ -22,16 +22,16 @@
       "yes",
       "yes",
       "yes",
-      "second",
-      "no",
-      "no",
+      "yes",
+      "yes",
+      "yes",
       "no",
       "first",
       "yes"
     ]
   },
   "outage": null,
-  "site_update": "22.12.2026 15:51",
+  "site_update": "22.12.2026 16:39",
   "fail_count": 0,
   "fail_notified": false
 }
