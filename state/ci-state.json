@@ -16,7 +16,7 @@
       "no",
       "no",
       "no",
-      "yes",
+      "second",
       "yes",
       "yes",
       "yes",
@@ -31,7 +31,7 @@
     ]
   },
   "outage": null,
-  "site_update": "28.12.2026 22:11",
+  "site_update": "29.12.2026 13:33",
   "fail_count": 0,
   "fail_notified": false
 }
