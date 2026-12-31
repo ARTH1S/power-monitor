@@ -8,13 +8,17 @@
 (по умолчанию — установленный в Windows Microsoft Edge), а график читается
 из данных страницы.
 
-Два режима:
+Второй источник — открытые данные Yasno (source = "yasno"): те же очереди ДТЕК Дніпровські
+електромережі, но обычным запросом, без браузера и без украинского IP. Он используется в
+GitHub Actions, потому что сайт ДТЭК не пускает серверы GitHub. Работает только по очереди.
+
+Два режима сайта ДТЭК:
   * по адресу (city/street/house) — адрес выбирается в форме, как это делает
     человек; очередь определяется сама, видны аварийные отключения по дому;
   * только очередь (group, например "8.1") — адрес никуда не вводится.
 
 Настройки берутся из config.json и/или переменных окружения
-(TG_BOT_TOKEN, TG_CHAT_ID, DTEK_GROUP, DTEK_BROWSER, DTEK_HEADLESS,
+(TG_BOT_TOKEN, TG_CHAT_ID, DTEK_SOURCE, DTEK_GROUP, DTEK_BROWSER, DTEK_HEADLESS,
 DTEK_STATE, DTEK_CONFIG) — так скрипт запускается в GitHub Actions.
 
 Запуск:
@@ -49,6 +53,8 @@ except Exception:  # нет tzdata — используем локальное �
     KYIV = None
 
 URL = "https://www.dtek-dnem.com.ua/ua/shutdowns"
+# регион 3 — Днепр, оператор 301 — ДТЕК Дніпровські електромережі
+YASNO_URL = "https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/3/dsos/301/planned-outages"
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.environ.get("DTEK_CONFIG") or BASE_DIR / "config.json")
 STATE_PATH = Path(os.environ.get("DTEK_STATE") or BASE_DIR / "state.json")
@@ -62,6 +68,7 @@ DEFAULT_CONFIG = {
     "street": "",
     "house": "",
     "group": "",
+    "source": "dtek",
     "check_interval_minutes": 10,
     "browser_channel": "msedge",
     "headless": True,
@@ -105,6 +112,7 @@ ENV_MAP = {
     "TG_BOT_TOKEN": "telegram_bot_token",
     "TG_CHAT_ID": "telegram_chat_id",
     "DTEK_GROUP": "group",
+    "DTEK_SOURCE": "source",
     "DTEK_CITY": "city",
     "DTEK_STREET": "street",
     "DTEK_HOUSE": "house",
@@ -277,7 +285,77 @@ def pick_option(page, field_id: str, value: str) -> dict:
     raise LookupError(f"'{value}' не найдено в списке поля {field_id}. Варианты: {variants}")
 
 
+def use_yasno(cfg: dict) -> bool:
+    return str(cfg.get("source") or "").strip().lower() == "yasno"
+
+
+def source_name(cfg: dict) -> str:
+    return "Yasno" if use_yasno(cfg) else "ДТЭК"
+
+
+def yasno_statuses(slots: list[dict]) -> list[str]:
+    """Интервалы Yasno (минуты от полуночи) -> 24 почасовых статуса, как на сайте ДТЭК."""
+    half = ["on"] * 48
+    for slot in slots:
+        kind = {"NotPlanned": "on", "Definite": "off"}.get(slot["type"], "maybe")
+        if kind == "on":
+            continue
+        for i in range(slot["start"] // 30, min(48, -(-slot["end"] // 30))):
+            if half[i] != "off":
+                half[i] = kind
+    names = {pair: name for name, pair in HALF.items()}
+    # пары вида off+maybe в HALF нет — считаем весь час отключением
+    return [names.get((half[h * 2], half[h * 2 + 1]), "no") for h in range(24)]
+
+
+def fetch_yasno(cfg: dict) -> dict:
+    group = normalize_group(cfg.get("group"))
+    if not group:
+        raise RuntimeError("Не задана очередь (group) — проверьте настройки")
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(YASNO_URL, timeout=30) as resp:
+                raw = json.loads(resp.read().decode())
+            break
+        except (OSError, ValueError) as e:
+            if attempt == 2:
+                raise
+            log.warning("Yasno не ответил (%s), пробую ещё раз", e)
+            time.sleep(5)
+
+    queue = group.replace("GPV", "")
+    if queue not in raw:
+        raise RuntimeError(f"Очередь {queue} не найдена в данных Yasno. Есть: {', '.join(raw)}")
+    info = raw[queue]
+    days, emergency = {}, False
+    for name in ("today", "tomorrow"):
+        day = info.get(name) or {}
+        status = day.get("status") or ""
+        if "emergency" in status.lower():
+            emergency = True
+        elif status == "ScheduleApplies" and day.get("slots"):
+            days[str(int(datetime.fromisoformat(day["date"]).timestamp()))] = yasno_statuses(day["slots"])
+        else:
+            log.info("Графика на %s пока нет (статус %r)", name, status)
+
+    updated = info.get("updatedOn")
+    return {
+        "address": "",
+        "group": group,
+        "group_name": f"Черга {queue}",
+        "days": days,
+        "outage": None,
+        "emergency": emergency,
+        "source": "Yasno",
+        "site_update": f"{datetime.fromisoformat(updated).astimezone(KYIV):%d.%m.%Y %H:%M}" if updated else "",
+    }
+
+
 def fetch_schedule(cfg: dict) -> dict:
+    return fetch_yasno(cfg) if use_yasno(cfg) else fetch_dtek(cfg)
+
+
+def fetch_dtek(cfg: dict) -> dict:
     from playwright.sync_api import sync_playwright
 
     by_address = use_address(cfg)
@@ -480,8 +558,8 @@ def place_line(data: dict) -> str:
 
 
 def footer_line(data: dict) -> str:
-    upd = f"🕓 ДТЭК обновил: {html.escape(data['site_update'])} · " if data.get("site_update") else ""
-    return f'{upd}<a href="{URL}">сайт</a>'
+    upd = f"🕓 {data.get('source') or 'ДТЭК'} обновил: {html.escape(data['site_update'])} · " if data.get("site_update") else ""
+    return f'{upd}<a href="{URL}">сайт ДТЭК</a>'
 
 
 def format_day_message(data: dict, kind: str, ts: str, old_statuses: list[str] | None) -> str:
@@ -563,9 +641,12 @@ def find_other_changes(old: dict, new: dict) -> list[str]:
         notes.append(f"🔁 Сменилась очередь: {old.get('group_name') or old.get('group')} → {new['group_name']}")
     old_days, new_days = old.get("days") or {}, new["days"]
     for ts in sorted(old_days, key=int):
-        if ts not in new_days and ts_to_date(ts) >= today_start():
+        if ts not in new_days and ts_to_date(ts) >= today_start() and not new.get("emergency"):
             label = day_label(ts)
             notes.append(f"❌ График на {label[0].lower() + label[1:]} убран с сайта")
+    if bool(old.get("emergency")) != bool(new.get("emergency")):
+        notes.append("🚨 Экстренные отключения — графики не действуют" if new.get("emergency")
+                     else "✅ Экстренные отключения отменены")
     if (old.get("outage") or None) != (new.get("outage") or None):
         notes.append("⚠️ Появилась информация об отключении по адресу" if new.get("outage")
                      else "✅ Отключение по адресу снято")
@@ -593,10 +674,10 @@ def run_check(cfg: dict) -> bool:
         limit = int(cfg.get("notify_after_failures") or 0)
         text = None
         if never_ok and not state.get("setup_notified"):
-            text = f"⚠️ Мониторинг не смог получить график с сайта ДТЭК.\nОшибка: {err}"
+            text = f"⚠️ Мониторинг не смог получить график ({source_name(cfg)}).\nОшибка: {err}"
             state["setup_notified"] = True
         elif limit and state["fail_count"] >= limit and not state.get("fail_notified"):
-            text = f"⚠️ Не удаётся получить график с сайта ДТЭК уже {state['fail_count']} раз подряд.\nОшибка: {err}"
+            text = f"⚠️ Не удаётся получить график ({source_name(cfg)}) уже {state['fail_count']} раз подряд.\nОшибка: {err}"
             state["fail_notified"] = True
         if text and telegram_configured(cfg):
             try:
@@ -606,7 +687,7 @@ def run_check(cfg: dict) -> bool:
         save_state(state)
         return not never_ok
 
-    log.info("Очередь %s, дни: %s, обновлено ДТЭК: %s",
+    log.info("Очередь %s, дни: %s, обновлено: %s",
              data["group"], {day_label(ts): short_summary(v) for ts, v in data["days"].items()},
              data["site_update"])
 
@@ -620,7 +701,7 @@ def run_check(cfg: dict) -> bool:
         if notes:
             messages.append(format_notes_message(data, notes))
     if state.get("fail_notified") and not messages:
-        messages.append(format_notes_message(data, ["✅ Сайт ДТЭК снова доступен"]))
+        messages.append(format_notes_message(data, ["✅ График снова доступен"]))
 
     if messages:
         if not telegram_configured(cfg):
