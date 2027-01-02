@@ -34,6 +34,6 @@
   "emergency": false,
   "source": "Yasno",
   "site_update": "02.01.2027 12:00",
-  "fail_count": 1,
+  "fail_count": 0,
   "fail_notified": false
 }
