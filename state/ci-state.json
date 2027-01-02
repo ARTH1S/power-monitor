@@ -21,19 +21,19 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes",
-      "yes",
-      "second",
       "no",
-      "first",
+      "no",
+      "no",
+      "no",
+      "no",
+      "yes",
       "yes"
     ]
   },
   "outage": null,
   "emergency": false,
   "source": "Yasno",
-  "site_update": "01.01.2027 21:15",
+  "site_update": "02.01.2027 12:00",
   "fail_count": 0,
   "fail_notified": false
 }
